@@ -230,7 +230,13 @@ def run(
     )
     logger.debug(f"Chatbot avatar images: {chatbot.avatar_images}")
 
-    handler = OpenaiRealtimeHandler(deps, gradio_mode=args.gradio, instance_path=instance_path)
+    if getattr(args, "voice", "realtime") == "live":
+        from reachy_mini_conversation_app.openai_live import OpenaiLiveHandler
+
+        handler = OpenaiLiveHandler(deps, gradio_mode=args.gradio, instance_path=instance_path)
+    else:
+        handler = OpenaiRealtimeHandler(deps, gradio_mode=args.gradio, instance_path=instance_path)
+    logger.info("Voice engine: %s", type(handler).__name__)
     if demo_controller is not None:
         from reachy_mini_conversation_app.demo_motion import MovementMover
 

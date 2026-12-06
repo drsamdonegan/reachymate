@@ -13,9 +13,11 @@ scripts/demo.sh --check    # checks install, robot and emotion names, then exits
 
 The first run creates `.venv-demo` from `requirements-demo.txt`. It needs `OPENAI_API_KEY` in the environment or `.env`. Extra brain flags go after `--`, for example `scripts/demo.sh -- --idle-interval 60`. Logs land in `data/demo-logs/`. Ctrl-C stops everything and sends Reachy to sleep.
 
+Voice: GPT-Live (`gpt-live-1.1`) by default. GPT-Live can't see images, so a vision model (`LIVE_BACKEND_MODEL`, default `gpt-5.6-luna`) writes each roast or toast from the photo and GPT-Live performs it. Settings, in the environment or `.env`: `LIVE_MODEL`, `LIVE_BACKEND_MODEL`, `LIVE_LINE_MODEL` (line writer only), `LIVE_VOICE` (default `cedar`). For the older Realtime API voice run `scripts/demo.sh -- --voice realtime` (uses `MODEL_NAME`).
+
 How the brain behaves:
 
-- **Idle:** no speech. Every ~45 s Reachy glances at someone in view or at a random spot. Voice is ignored unless the transcript names Reachy (or push-to-talk is on), then it obeys: dance, emotions, look somewhere, stop.
+- **Idle:** no speech. GPT-Live speaks when it likes, so Reachy's speaker only plays its audio during an act or for 12 s after someone says "Reachy". Every ~45 s Reachy glances at someone in view or at a random spot. Voice is ignored unless the transcript names Reachy (or push-to-talk is on), then it obeys: dance, emotions, look somewhere, stop.
 - **Roast / Toast:** the target's crop goes to the model with a brief (`src/reachy_mini_conversation_app/prompts/*_brief.txt`). Sequence: sizing-up emotion, head locks on, line is spoken with captions, closing emotion, 2 s cooldown. The mic is closed throughout so Reachy does not hear itself.
 - **Safety:** briefs forbid comments on body, age, race, religion, disability and similar; a blocklist logs any slip. A second press while busy says "one at a time".
 

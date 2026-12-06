@@ -8,7 +8,7 @@ gradio_client>=1.13.3
 huggingface_hub>=0.34.4
 opencv-python>=4.12.0.88
 python-dotenv
-openai>=2.30,<3
+openai>=3.61,<4  # client.live (GPT-Live)
 numpy
 scipy
 websockets>=15

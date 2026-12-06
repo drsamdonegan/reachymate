@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 import warnings
 from typing import Any, Tuple
 
@@ -38,6 +39,12 @@ def parse_args() -> Tuple[argparse.Namespace, list]:  # type: ignore
         action="store_true",
         help="Roast/toast show mode for the Roastmate UI: silent idle, name-gated commands, /demo/* endpoints. "
         "Implies --browser-camera.",
+    )
+    parser.add_argument(
+        "--voice",
+        choices=["live", "realtime"],
+        default=os.getenv("VOICE_BACKEND", "live"),
+        help="Voice engine: GPT-Live (gpt-live-1.1, default) or the Realtime API (MODEL_NAME).",
     )
     parser.add_argument(
         "--idle-interval",
