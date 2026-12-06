@@ -96,6 +96,11 @@ export class PersonTracker {
     return true;
   }
 
+  /** Keep the current target but let the normal hold/re-pick rules apply again. */
+  unpin() {
+    this.pinned = false;
+  }
+
   /** Drop the target and go back to automatic selection. */
   release() {
     this.targetId = null;

@@ -658,7 +658,78 @@ class LocalStream:
             logger.info("Doctor mode stopped")
             return JSONResponse({"ok": True, "was_active": True})
 
+        self._mount_demo_routes()
         self._settings_initialized = True
+
+    def _mount_demo_routes(self) -> None:
+        """Endpoints used by the Roastmate UI (only when the show controller is enabled)."""
+        demo = getattr(self.handler, "demo", None)
+        app = self._settings_app
+        if demo is None or app is None:
+            return
+
+        from fastapi import WebSocket, WebSocketDisconnect
+
+        class PerformPayload(BaseModel):
+            mode: str
+            image_b64: str
+            look: Optional[Dict[str, float]] = None
+
+        class GazePayload(BaseModel):
+            people: List[Dict[str, float]] = []
+            target: Optional[Dict[str, float]] = None
+
+        class ListeningPayload(BaseModel):
+            mode: str = "name"
+            talking: Optional[bool] = None
+
+        @app.post("/demo/perform")
+        def _demo_perform(payload: PerformPayload) -> JSONResponse:
+            result = demo.request_perform(payload.mode, payload.image_b64, payload.look)
+            body: Dict[str, Any] = {"ok": result.ok, "id": result.id}
+            if result.error:
+                body["error"] = result.error
+            return JSONResponse(body, status_code=result.status)
+
+        @app.post("/demo/gaze")
+        def _demo_gaze(payload: GazePayload) -> Response:
+            demo.update_gaze(payload.people, payload.target)
+            return Response(status_code=204)
+
+        @app.post("/demo/listening")
+        def _demo_listening(payload: ListeningPayload) -> JSONResponse:
+            if payload.mode not in ("name", "push", "off"):
+                return JSONResponse({"ok": False, "error": "mode must be name, push or off"}, status_code=422)
+            demo.set_listening(payload.mode, payload.talking)
+            return JSONResponse({"ok": True, **demo.snapshot()})
+
+        @app.post("/demo/cancel")
+        def _demo_cancel() -> JSONResponse:
+            demo.cancel()
+            return JSONResponse({"ok": True, **demo.snapshot()})
+
+        @app.get("/demo/state")
+        def _demo_state() -> JSONResponse:
+            return JSONResponse(demo.snapshot())
+
+        @app.websocket("/demo/events")
+        async def _demo_events(socket: WebSocket) -> None:
+            await socket.accept()
+            queue = demo.subscribe(asyncio.get_running_loop())
+            try:
+                await socket.send_json({"type": "hello", **demo.snapshot()})
+                while True:
+                    try:
+                        event = await asyncio.wait_for(queue.get(), timeout=10)
+                    except asyncio.TimeoutError:
+                        event = {"type": "ping", **demo.snapshot()}
+                    await socket.send_json(event)
+            except (WebSocketDisconnect, RuntimeError):
+                pass
+            finally:
+                demo.unsubscribe(queue)
+
+        logger.info("Demo routes mounted: /demo/perform, /demo/gaze, /demo/listening, /demo/cancel, /demo/events")
 
     def launch(self) -> None:
         """Start the recorder/player and run the async processing loops.
@@ -686,7 +757,7 @@ class LocalStream:
                         except Exception:
                             pass
                     new_profile = os.getenv("REACHY_MINI_CUSTOM_PROFILE")
-                    if new_profile is not None:
+                    if new_profile is not None and getattr(self.handler, "demo", None) is None:
                         try:
                             set_custom_profile(new_profile.strip() or None)
                         except Exception:
@@ -749,6 +820,10 @@ class LocalStream:
                 asyncio.create_task(self.record_loop(), name="stream-record-loop"),
                 asyncio.create_task(self.play_loop(), name="stream-play-loop"),
             ]
+            demo = getattr(self.handler, "demo", None)
+            if demo is not None:
+                demo.attach(performer=self.handler, loop=loop)
+                self._tasks.append(asyncio.create_task(self.demo_loop(demo), name="demo-loop"))
             try:
                 await asyncio.gather(*self._tasks)
             except asyncio.CancelledError:
@@ -803,12 +878,40 @@ class LocalStream:
         """Read mic frames from the recorder and forward them to the handler."""
         input_sample_rate = self._robot.media.get_input_audio_samplerate()
         logger.debug(f"Audio recording started at {input_sample_rate} Hz")
+        demo = getattr(self.handler, "demo", None)
+        gate_was_open = True
 
         while not self._stop_event.is_set():
             audio_frame = self._robot.media.get_audio_sample()
-            if audio_frame is not None and not self._muted and not self._sleeping:
+            gate_open = demo is None or demo.mic_open()
+            if gate_was_open and not gate_open:
+                await self._close_mic_turn()
+            gate_was_open = gate_open
+            if audio_frame is not None and not self._muted and not self._sleeping and gate_open:
                 await self.handler.receive((input_sample_rate, audio_frame))
             await asyncio.sleep(0)  # avoid busy loop
+
+    async def _close_mic_turn(self) -> None:
+        """Drop half-heard audio when the show closes the mic, so VAD never waits on it."""
+        conn = self.handler.connection
+        if conn is not None:
+            try:
+                await conn.input_audio_buffer.clear()
+            except Exception:
+                logger.debug("input_audio_buffer.clear failed", exc_info=True)
+        try:
+            self.handler.deps.movement_manager.set_listening(False)
+        except Exception:
+            pass
+
+    async def demo_loop(self, demo: Any) -> None:
+        """Drive idle look-around and the watchdog."""
+        while not self._stop_event.is_set():
+            try:
+                demo.tick()
+            except Exception:
+                logger.exception("demo tick failed")
+            await asyncio.sleep(0.1)
 
     async def play_loop(self) -> None:
         """Fetch outputs from the handler: log text and play audio frames."""
@@ -889,6 +992,9 @@ class LocalStream:
                     )
 
                 self._robot.media.push_audio_sample(audio_frame)
+                demo = getattr(self.handler, "demo", None)
+                if demo is not None and output_sample_rate:
+                    demo.note_audio_out(len(audio_frame) / float(output_sample_rate))
 
             else:
                 logger.debug("Ignoring output type=%s", type(handler_output).__name__)

@@ -130,6 +130,11 @@ def run(
 ) -> None:
     """Run the Reachy Mini conversation app."""
     # Keep these imports here so the dashboard loads faster when the app is installed.
+    if getattr(args, "demo", False):
+        # Must happen before tools/core_tools is imported: it loads the profile's tools on import.
+        from reachy_mini_conversation_app.config import set_custom_profile
+
+        set_custom_profile("demo_host")
     from reachy_mini_conversation_app.audio.head_wobbler import HeadWobbler
     from reachy_mini_conversation_app.console import LocalStream
     from reachy_mini_conversation_app.moves import MovementManager
@@ -138,6 +143,9 @@ def run(
 
     logger = setup_logger(args.debug)
     logger.info("Starting ReachyConvoMate")
+
+    if getattr(args, "demo", False):
+        logger.info("Roast/toast show mode: profile demo_host, silent idle, name-gated voice")
 
     custom_dashboard_mode = settings_app is not None
     if custom_dashboard_mode and args.gradio:
@@ -183,10 +191,17 @@ def run(
         sys.exit(1)
 
     camera_worker, _, vision_manager = handle_vision_stuff(args, robot)
+    demo_controller = None
+    if getattr(args, "demo", False):
+        from reachy_mini_conversation_app.demo import DemoController
+
+        demo_controller = DemoController()
     if getattr(args, "browser_camera", False):
         from reachy_mini_conversation_app.camera_worker import BrowserCameraWorker
 
-        camera_worker = BrowserCameraWorker()
+        camera_worker = BrowserCameraWorker(
+            offsets_provider=demo_controller.offsets if demo_controller is not None else None,
+        )
         logger.info("Using browser-fed camera frames for dashboard snapshots and gpt-realtime camera tool.")
 
     movement_manager = MovementManager(
@@ -216,6 +231,14 @@ def run(
     logger.debug(f"Chatbot avatar images: {chatbot.avatar_images}")
 
     handler = OpenaiRealtimeHandler(deps, gradio_mode=args.gradio, instance_path=instance_path)
+    if demo_controller is not None:
+        from reachy_mini_conversation_app.demo_motion import MovementMover
+
+        demo_controller.mover = MovementMover(movement_manager)
+        handler.demo = demo_controller
+        handler.idle_interval_s = 45.0
+    if getattr(args, "idle_interval", None):
+        handler.idle_interval_s = float(args.idle_interval)
 
     stream_manager: gr.Blocks | LocalStream | None = None
 
@@ -343,7 +366,8 @@ def dashboard_main() -> None:
             "Forcing dashboard network discovery on macOS to avoid localhost-only Zenoh connection issues."
         )
         app.daemon_on_localhost = False
-    if args.no_camera and not args.wireless_version:
+    browser_owns_camera = getattr(args, "browser_camera", False) or getattr(args, "demo", False)
+    if (args.no_camera or browser_owns_camera) and not args.wireless_version:
         app.media_backend = "default_no_video"
     try:
         app.wrapped_run()

@@ -30,7 +30,10 @@ class BrowserCameraWorker:
     object.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, offsets_provider: Any = None) -> None:
+        # Optional callable returning (x, y, z, roll, pitch, yaw) head offsets; the
+        # roast/toast show uses it to aim at the person Roastmate is tracking.
+        self.offsets_provider = offsets_provider
         self.latest_frame: NDArray[np.uint8] | None = None
         self.frame_lock = threading.Lock()
         self.last_update_time: float | None = None
@@ -93,6 +96,11 @@ class BrowserCameraWorker:
     def get_face_tracking_offsets(
         self,
     ) -> Tuple[float, float, float, float, float, float]:
+        if self.offsets_provider is not None:
+            try:
+                return tuple(float(v) for v in self.offsets_provider())  # type: ignore[return-value]
+            except Exception:
+                logger.debug("offsets provider failed", exc_info=True)
         return (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
     def set_head_tracking_enabled(self, enabled: bool) -> None:

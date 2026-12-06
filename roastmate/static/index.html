@@ -26,6 +26,7 @@
         </button>
 
         <p class="status" id="status" role="status" aria-live="polite">Step in front of Reachy</p>
+        <p class="privacy">Pressing a button sends one photo of you to OpenAI to write your line. Nothing is saved.</p>
       </section>
 
       <section class="view" aria-label="What Reachy sees">
@@ -36,10 +37,15 @@
 
           <div class="hud hud-top">
             <span class="chip live"><i aria-hidden="true"></i><span id="source-label">Starting camera</span></span>
-            <span class="chip" id="stats">–</span>
+            <span class="chip-group">
+              <span class="chip state-chip" id="state-chip" data-state="standalone">Preview</span>
+              <span class="chip mic-chip" id="mic-chip" hidden>🎙</span>
+              <span class="chip" id="stats">–</span>
+            </span>
           </div>
+          <p class="caption" id="caption" hidden aria-live="polite"></p>
           <div class="hud hud-bottom">
-            <span class="chip hint">Click a person to lock on · Esc for auto</span>
+            <span class="chip hint">Click a person to lock on · Esc auto · M mic · X stop</span>
             <label class="chip picker">
               <span class="sr-only">Camera</span>
               <select id="source"></select>

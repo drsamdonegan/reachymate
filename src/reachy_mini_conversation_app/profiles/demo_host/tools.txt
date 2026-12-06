@@ -1,0 +1,8 @@
+# Roast/toast show: Roastmate owns the gaze, so head_tracking is left out.
+move_head
+camera
+dance
+play_emotion
+stop_dance
+stop_emotion
+do_nothing

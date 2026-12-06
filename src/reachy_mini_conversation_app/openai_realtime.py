@@ -17,7 +17,11 @@ from scipy.signal import resample
 from websockets.exceptions import ConnectionClosedError
 
 from reachy_mini_conversation_app.config import config
-from reachy_mini_conversation_app.prompts import get_session_instructions, get_session_voice
+from reachy_mini_conversation_app.prompts import (
+    PROMPTS_LIBRARY_DIRECTORY,
+    get_session_voice,
+    get_session_instructions,
+)
 from reachy_mini_conversation_app.tools.core_tools import (
     ToolDependencies,
     dispatch_tool_call,
@@ -42,8 +46,13 @@ def _realtime_reasoning_config(model_name: str | None) -> dict[str, str] | None:
     return {"effort": effort}
 
 
-def build_realtime_session_config() -> dict[str, Any]:
-    """Build the GA Realtime voice-agent session payload."""
+def build_realtime_session_config(demo: bool = False) -> dict[str, Any]:
+    """Build the GA Realtime voice-agent session payload.
+
+    In demo (show) mode the server still detects and transcribes speech, but
+    never answers on its own: the handler decides per utterance whether Reachy
+    was addressed, and performances must not be cut off by crowd noise.
+    """
     model_name = str(config.MODEL_NAME)
     session: dict[str, Any] = {
         "type": "realtime",
@@ -60,7 +69,8 @@ def build_realtime_session_config() -> dict[str, Any]:
                 },
                 "turn_detection": {
                     "type": "server_vad",
-                    "interrupt_response": True,
+                    "interrupt_response": not demo,
+                    "create_response": not demo,
                 },
             },
             "output": {
@@ -129,9 +139,21 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
         self._shutdown_requested: bool = False
         self._connected_event: asyncio.Event = asyncio.Event()
 
+        # Roast/toast show (set by main.run when --demo is on)
+        self.demo: Any = None
+        self.idle_interval_s: float = 15.0
+        self._performances: dict[str, "_Performance"] = {}
+        self._performance_by_response: dict[str, "_Performance"] = {}
+        self._active_response_id: str | None = None
+        self._response_idle: asyncio.Event = asyncio.Event()
+        self._response_idle.set()
+
     def copy(self) -> "OpenaiRealtimeHandler":
         """Create a copy of the handler."""
-        return OpenaiRealtimeHandler(self.deps, self.gradio_mode, self.instance_path)
+        clone = OpenaiRealtimeHandler(self.deps, self.gradio_mode, self.instance_path)
+        clone.demo = self.demo
+        clone.idle_interval_s = self.idle_interval_s
+        return clone
 
     async def apply_personality(self, profile: str | None) -> str:
         """Apply a new personality (profile) at runtime if possible.
@@ -298,7 +320,7 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
         """Establish and manage a single realtime session."""
         async with self.client.realtime.connect(model=config.MODEL_NAME) as conn:
             try:
-                await conn.session.update(session=build_realtime_session_config())
+                await conn.session.update(session=build_realtime_session_config(demo=self.demo is not None))
                 logger.info(
                     "Realtime session initialized with model=%r reasoning=%r profile=%r voice=%r",
                     config.MODEL_NAME,
@@ -323,6 +345,8 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
                 pass
             async for event in self.connection:
                 logger.debug(f"OpenAI event: {event.type}")
+                if await self._track_response(event):
+                    continue
                 if event.type == "input_audio_buffer.speech_started":
                     if hasattr(self, "_clear_queue") and callable(self._clear_queue):
                         self._clear_queue()
@@ -386,6 +410,9 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
                     await self.output_queue.put(
                         AdditionalOutputs({"role": "user", "content": event.transcript})
                     )
+
+                    if self.demo is not None:
+                        await self._gate_user_turn(event)
 
                 # Handle assistant transcription
                 if event.type in ("response.audio_transcript.done", "response.output_audio_transcript.done"):
@@ -568,7 +595,10 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
 
         # Handle idle
         idle_duration = asyncio.get_event_loop().time() - self.last_activity_time
-        if idle_duration > 15.0 and self.deps.movement_manager.is_idle():
+        idle_allowed = self.demo is None or self.demo.allow_idle_turn()
+        if not idle_allowed:
+            self.last_activity_time = asyncio.get_event_loop().time()
+        elif idle_duration > self.idle_interval_s and self.deps.movement_manager.is_idle():
             try:
                 await self.send_idle_signal(idle_duration)
             except Exception as e:
@@ -606,6 +636,174 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
                 self.output_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
+
+    # ------------------------------------------------------------------
+    # Roast / toast show
+    # ------------------------------------------------------------------
+    async def _gate_user_turn(self, event: Any) -> None:
+        """Answer a transcribed utterance only when Reachy was addressed (demo mode)."""
+        transcript = getattr(event, "transcript", "") or ""
+        item_id = getattr(event, "item_id", None)
+        if self.connection is None:
+            return
+        if self.demo.should_respond(transcript):
+            logger.info("Addressed by name, responding: %r", transcript[:120])
+            try:
+                await self.connection.response.create()
+            except Exception as e:
+                logger.warning("response.create after name gate failed: %s", e)
+            return
+        logger.info("Not addressed, ignoring: %r", transcript[:120])
+        if isinstance(item_id, str):
+            try:
+                await self.connection.conversation.item.delete(item_id=item_id)
+            except Exception:
+                logger.debug("Could not delete ignored item %s", item_id, exc_info=True)
+
+    async def _track_response(self, event: Any) -> bool:
+        """Route response lifecycle events; return True when the event is fully handled here."""
+        etype = getattr(event, "type", "")
+        if etype == "response.created":
+            response = getattr(event, "response", None)
+            rid = getattr(response, "id", None)
+            metadata = getattr(response, "metadata", None) or {}
+            key = metadata.get("demo") if isinstance(metadata, dict) else None
+            if key and key in self._performances and isinstance(rid, str):
+                self._performance_by_response[rid] = self._performances[key]
+                self._performances[key].response_id = rid
+            elif isinstance(rid, str):
+                self._active_response_id = rid
+                self._response_idle.clear()
+            return False
+
+        if etype in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
+            perf = self._performance_by_response.get(getattr(event, "response_id", ""))
+            if perf is not None:
+                delta = getattr(event, "delta", "") or ""
+                perf.text += delta
+                try:
+                    perf.on_caption(delta)
+                except Exception:
+                    logger.debug("caption callback failed", exc_info=True)
+                return True
+            return False
+
+        if etype == "response.done":
+            response = getattr(event, "response", None)
+            rid = getattr(response, "id", None)
+            perf = self._performance_by_response.pop(rid, None) if isinstance(rid, str) else None
+            if perf is not None:
+                self._performances.pop(perf.key, None)
+                status = getattr(response, "status", None)
+                if not perf.future.done():
+                    if status in ("failed",) and not perf.text:
+                        details = getattr(response, "status_details", None)
+                        perf.future.set_exception(RuntimeError(f"performance response {status}: {details}"))
+                    else:
+                        perf.future.set_result(perf.text)
+                return False
+            if rid == self._active_response_id:
+                self._active_response_id = None
+                self._response_idle.set()
+            return False
+
+        if etype == "error" and self._performances:
+            err = getattr(event, "error", None)
+            code = getattr(err, "code", "") or ""
+            if code not in ("input_audio_buffer_commit_empty",):
+                # A response that never got created has no other way to report failure.
+                for perf in list(self._performances.values()):
+                    if perf.response_id is None and not perf.future.done():
+                        perf.future.set_exception(RuntimeError(getattr(err, "message", str(err))))
+                        self._performances.pop(perf.key, None)
+        return False
+
+    async def perform(
+        self,
+        *,
+        mode: str,
+        image_b64: str,
+        angle: str,
+        avoid: list[str],
+        on_caption: Any,
+    ) -> str:
+        """Speak one roast or toast about the person in ``image_b64``; return its transcript.
+
+        Uses an out-of-band response (``conversation: "none"``) with its own input,
+        so neither the photo nor the line is kept in the session history.
+        """
+        conn = self.connection
+        if conn is None:
+            raise RuntimeError("realtime session not connected")
+
+        # Only one response can be generated at a time: stop any chatter first.
+        if self._active_response_id is not None:
+            try:
+                await conn.response.cancel(response_id=self._active_response_id)
+            except Exception:
+                logger.debug("cancel of active response failed", exc_info=True)
+            try:
+                await asyncio.wait_for(self._response_idle.wait(), timeout=1.5)
+            except asyncio.TimeoutError:
+                logger.warning("previous response did not finish; continuing")
+        if callable(getattr(self, "_clear_queue", None)):
+            self._clear_queue()
+
+        brief_file = PROMPTS_LIBRARY_DIRECTORY / f"{mode}_brief.txt"
+        brief = brief_file.read_text(encoding="utf-8").strip()
+        avoid_text = " | ".join(a.replace("\n", " ")[:200] for a in avoid[-10:]) or "(none yet)"
+        instructions = brief.replace("{angle}", angle).replace("{avoid}", avoid_text)
+        raw = image_b64.split(",", 1)[1] if "," in image_b64[:64] else image_b64
+
+        key = f"{mode}-{datetime.now().strftime('%H%M%S%f')}"
+        loop = asyncio.get_running_loop()
+        perf = _Performance(key=key, future=loop.create_future(), on_caption=on_caption)
+        self._performances[key] = perf
+
+        verb = "Roast" if mode == "roast" else "Toast"
+        response: dict[str, Any] = {
+            "conversation": "none",
+            "metadata": {"demo": key},
+            "instructions": instructions,
+            "output_modalities": ["audio"],
+            "tools": [],
+            "tool_choice": "none",
+            "max_output_tokens": 700,
+            "input": [
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": f"{verb} me. This is me:"},
+                        {"type": "input_image", "image_url": f"data:image/jpeg;base64,{raw}"},
+                    ],
+                },
+            ],
+        }
+        if _uses_realtime_2(str(config.MODEL_NAME)):
+            response["reasoning"] = {"effort": "low"}
+        logger.info("Performance %s: %s, angle=%r, image=%d chars", key, mode, angle, len(raw))
+        try:
+            await conn.response.create(response=response)  # type: ignore[arg-type]
+            return await perf.future
+        finally:
+            self._performances.pop(key, None)
+            if perf.response_id:
+                self._performance_by_response.pop(perf.response_id, None)
+
+    async def cancel_performance(self) -> None:
+        """Stop a performance mid-sentence (presenter's cancel key)."""
+        conn = self.connection
+        for perf in list(self._performance_by_response.values()):
+            if conn is not None and perf.response_id:
+                try:
+                    await conn.response.cancel(response_id=perf.response_id)
+                except Exception:
+                    logger.debug("cancel failed", exc_info=True)
+            if not perf.future.done():
+                perf.future.set_result(perf.text)
+        if callable(getattr(self, "_clear_queue", None)):
+            self._clear_queue()
 
     def format_timestamp(self) -> str:
         """Format current timestamp with date, time, and elapsed seconds."""
@@ -781,3 +979,14 @@ class OpenaiRealtimeHandler(AsyncStreamHandler):
         except Exception as e:
             # Never crash the app for QoL persistence; just log.
             logger.warning("Could not persist OPENAI_API_KEY to .env: %s", e)
+
+
+class _Performance:
+    """Book-keeping for one in-flight roast or toast."""
+
+    def __init__(self, *, key: str, future: "asyncio.Future[str]", on_caption: Any) -> None:
+        self.key = key
+        self.future = future
+        self.on_caption = on_caption
+        self.response_id: str | None = None
+        self.text = ""

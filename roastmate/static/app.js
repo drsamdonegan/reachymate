@@ -14,6 +14,9 @@ const el = {
   sourceLabel: $("source-label"),
   stats: $("stats"),
   status: $("status"),
+  caption: $("caption"),
+  stateChip: $("state-chip"),
+  micChip: $("mic-chip"),
   buttons: { roast: $("roast"), toast: $("toast") },
 };
 
@@ -389,7 +392,8 @@ function render(now, dt) {
     if (d.alpha <= 0) drawn.delete(id);
   }
 
-  const flashing = flash && now < flash.until ? flash : null;
+  const showMode = show.active ? show.mode : null;
+  const flashing = showMode ? { mode: showMode, until: now + 700 } : flash && now < flash.until ? flash : null;
   const ordered = [...drawn.values()].sort((a, b) => Number(a.track.isTarget) - Number(b.track.isTarget));
   for (const d of ordered) {
     const { track } = d;
@@ -412,15 +416,17 @@ function render(now, dt) {
     ctx.fillStyle = colour;
     ctx.fillRect(x, y, w, h);
     ctx.restore();
-    const pop = flashing ? 1 + 0.06 * Math.sin(((flashing.until - now) / 1400) * Math.PI) : 1;
+    const pop = flashing ? 1 + 0.04 * Math.sin((now / 1400) * Math.PI * 2) : 1;
     const gx = x - (w * (pop - 1)) / 2;
     const gy = y - (h * (pop - 1)) / 2;
     brackets(gx, gy, w * pop, h * pop, corner, 5 * scale, colour, d.alpha * breathe);
 
     const label = flashing
-      ? flashing.mode === "roast"
-        ? "ROASTING"
-        : "TOASTING"
+      ? show.state === "locking"
+        ? "SIZING YOU UP"
+        : flashing.mode === "roast"
+          ? "ROASTING"
+          : "TOASTING"
       : track.lost
         ? `HOLDING ${((track.hold * tracker.opts.holdMs) / 1000).toFixed(1)}s`
         : snapshot.pinned
@@ -462,7 +468,13 @@ function currentTarget() {
 function publish(now) {
   if (now - lastSent < 66 || socket?.readyState !== WebSocket.OPEN) return;
   lastSent = now;
-  socket.send(JSON.stringify({ people: snapshot.tracks.length, target: currentTarget() }));
+  socket.send(
+    JSON.stringify({
+      people: snapshot.tracks.length,
+      target: currentTarget(),
+      tracks: snapshot.tracks.map((t) => ({ box: t.box, lost: t.lost })),
+    }),
+  );
 }
 
 // ── Buttons ───────────────────────────────────────────────────────────────
@@ -481,40 +493,222 @@ async function fire(mode) {
   void button.offsetWidth; // restart the animation
   button.classList.add("fired");
 
+  if (show.active) {
+    setStatus("Reachy is mid-performance. One at a time!", "nudge", 2000);
+    return;
+  }
   const target = currentTarget();
   if (!target) {
     setStatus("Nobody in view yet. Step in front of Reachy first.", "nudge", 2500);
     return;
   }
+  // Hold the lock on this person for the whole performance.
+  tracker.select(target.id);
+  const image = config.brain ? cropTarget(target.box) : null;
   flash = { mode, until: performance.now() + 1400 };
   try {
     const response = await fetch("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode, target, people: snapshot.tracks.length }),
+      body: JSON.stringify({ mode, target, people: snapshot.tracks.length, image }),
     });
     const body = await response.json();
-    setStatus(body.ok ? `${body.message}. The ${mode} itself arrives in the next build.` : body.message, mode, 4000);
+    if (!body.ok) {
+      flash = null;
+      tracker.unpin();
+      setStatus(body.message || "Reachy could not do that.", "nudge", 3500);
+    } else if (!config.brain) {
+      setStatus(`${body.message}. Start Roastmate with --brain to hear it.`, mode, 4000);
+      setTimeout(() => tracker.unpin(), 1500);
+    } else {
+      // Optimistic: the brain's state event follows within a few ms.
+      setShow({ state: "locking", mode });
+    }
   } catch {
+    flash = null;
+    tracker.unpin();
     setStatus("Could not reach the Roastmate server.", "nudge", 3000);
   }
+}
+
+/** JPEG of the target: head and torso, a little wider than the box, longest side 768 px. */
+function cropTarget(box) {
+  if (!camera.media || !camera.width) return null;
+  const padX = box.w * 0.15;
+  const x0 = Math.max(0, box.x - padX);
+  const x1 = Math.min(1, box.x + box.w + padX);
+  const y0 = Math.max(0, box.y - box.h * 0.05);
+  const y1 = Math.min(1, box.y + box.h * 0.7);
+  const sw = (x1 - x0) * camera.width;
+  const sh = (y1 - y0) * camera.height;
+  if (sw < 8 || sh < 8) return null;
+  const scale = Math.min(1, 768 / Math.max(sw, sh));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(sw * scale);
+  canvas.height = Math.round(sh * scale);
+  canvas.getContext("2d").drawImage(camera.media, x0 * camera.width, y0 * camera.height, sw, sh, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+}
+
+// ── Brain link: state, captions, frames, microphone ──────────────────────
+
+const show = { state: config.brain ? "offline" : "standalone", mode: null, active: false, listening: "name", talking: false };
+let captionTimer = null;
+
+function setShow(update) {
+  const wasActive = show.active;
+  Object.assign(show, update);
+  show.active = ["locking", "performing", "cooldown"].includes(show.state);
+  document.body.dataset.show = show.state;
+  document.body.dataset.mode = show.mode || "";
+  for (const [mode, button] of Object.entries(el.buttons)) {
+    button.disabled = show.active || show.state === "offline";
+    button.classList.toggle("live", show.active && show.mode === mode);
+  }
+  el.stateChip.textContent = STATE_LABELS[show.state] || show.state;
+  el.stateChip.dataset.state = show.state;
+  el.micChip.hidden = !config.brain;
+  el.micChip.textContent = MIC_LABELS[show.listening] + (show.listening === "push" && show.talking ? " · talking" : "");
+  el.micChip.dataset.mode = show.listening;
+  if (wasActive && !show.active) {
+    tracker.unpin();
+    flash = null;
+  }
+  if (show.state === "locking") showCaption("", true);
+}
+
+const STATE_LABELS = {
+  standalone: "Preview (no voice)",
+  offline: "Reachy offline",
+  idle: "Idle",
+  locking: "Looking at you",
+  performing: "Speaking",
+  cooldown: "Bowing",
+};
+const MIC_LABELS = { name: "🎙 Say “Reachy…”", push: "🎙 Hold Space to talk", off: "🎙 Mic off" };
+
+function showCaption(text, reset = false) {
+  clearTimeout(captionTimer);
+  if (reset) el.caption.textContent = "";
+  if (text) el.caption.textContent = text;
+  el.caption.hidden = !el.caption.textContent;
+}
+
+function hideCaptionSoon(ms = 4000) {
+  clearTimeout(captionTimer);
+  captionTimer = setTimeout(() => {
+    el.caption.hidden = true;
+  }, ms);
+}
+
+function onBrainEvent(event) {
+  if (event.type === "caption") {
+    showCaption(event.caption);
+    return;
+  }
+  if (event.type === "error" && event.error) {
+    showCaption(event.error);
+    hideCaptionSoon(5000);
+  }
+  if (event.state) {
+    const previousState = show.state;
+    setShow({
+      state: event.state,
+      mode: event.mode ?? (["idle", "offline"].includes(event.state) ? null : show.mode),
+      listening: event.listening ?? show.listening,
+      talking: event.talking ?? false,
+    });
+    if (event.state === "cooldown" || (event.state === "idle" && previousState !== "idle")) hideCaptionSoon();
+    if (event.state === "offline") setStatus("Reachy's voice app is offline. Retrying…", "nudge", 3000);
+  }
+}
+
+function connectStateSocket() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/state`);
+  ws.addEventListener("message", (message) => {
+    try {
+      onBrainEvent(JSON.parse(message.data));
+    } catch (error) {
+      console.warn("Bad state event", error);
+    }
+  });
+  ws.addEventListener("close", () => {
+    if (config.brain) setShow({ state: "offline" });
+    setTimeout(connectStateSocket, 1000);
+  });
+  ws.addEventListener("error", () => ws.close());
+}
+
+async function postJson(url, body) {
+  try {
+    const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    return await response.json();
+  } catch {
+    return { ok: false };
+  }
+}
+
+function setListening(mode, talking) {
+  setShow({ listening: mode, talking: Boolean(talking) });
+  postJson("/api/listening", { mode, talking: talking ?? null });
+}
+
+// A modest frame (640 px, twice a second) for "Reachy, what do you see?".
+const frameCanvas = document.createElement("canvas");
+let lastFrameSent = 0;
+let frameInFlight = false;
+
+function sendFrame(now) {
+  if (!config.brain || frameInFlight || now - lastFrameSent < 500 || !camera.media || !camera.width) return;
+  if (show.state === "offline") return;
+  lastFrameSent = now;
+  const scale = Math.min(1, 640 / camera.width);
+  frameCanvas.width = Math.round(camera.width * scale);
+  frameCanvas.height = Math.round(camera.height * scale);
+  frameCanvas.getContext("2d").drawImage(camera.media, 0, 0, frameCanvas.width, frameCanvas.height);
+  const image = frameCanvas.toDataURL("image/jpeg", 0.75).split(",")[1];
+  frameInFlight = true;
+  postJson("/api/frame", { image, label: el.sourceLabel.textContent }).finally(() => {
+    frameInFlight = false;
+  });
 }
 
 for (const [mode, button] of Object.entries(el.buttons)) button.addEventListener("click", () => fire(mode));
 
 window.addEventListener("keydown", (event) => {
-  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.target === el.source) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.target === el.source) return;
   const key = event.key.toLowerCase();
+  if (key === " " && show.listening === "push") {
+    event.preventDefault();
+    if (!event.repeat && !show.talking) setListening("push", true);
+    return;
+  }
+  if (event.repeat) return;
   if (key === "r") fire("roast");
   else if (key === "t") fire("toast");
-  else if (key === "escape") tracker.release();
-  else if (key === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (key === "escape") {
+    if (!show.active) tracker.release();
+  } else if (key === "x") postJson("/api/cancel", {});
+  else if (key === "m" && config.brain) {
+    const order = ["name", "push", "off"];
+    setListening(order[(order.indexOf(show.listening) + 1) % order.length], false);
+  } else if (key === "f") document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+});
+
+window.addEventListener("keyup", (event) => {
+  if (event.key === " " && show.listening === "push" && show.talking) setListening("push", false);
 });
 
 function idleStatus(now) {
   if (now < statusUntil) return;
   const target = snapshot.tracks.find((t) => t.isTarget);
-  if (!detector) setStatus("Warming up Reachy's eyes");
+  if (show.active) {
+    const word = show.mode === "roast" ? "Roasting" : "Toasting";
+    if (show.state === "locking") setStatus(`Reachy is sizing you up…`, show.mode);
+    else if (show.state === "performing") setStatus(`${word} in progress. Brace yourself.`, show.mode);
+    else setStatus(show.mode === "roast" ? "Too soon? Never." : "You heard it here first.", show.mode);
+  } else if (show.state === "offline") setStatus("Reachy's voice app is offline. Retrying…", "nudge");
+  else if (!detector) setStatus("Warming up Reachy's eyes");
   else if (!target) setStatus(snapshot.tracks.length ? "Finding the bravest person" : "Step in front of Reachy");
   else if (target.lost) setStatus("Lost sight of you. Holding your spot.", "ready");
   else setStatus("Locked on. Pick your fate.", "ready");
@@ -562,6 +756,7 @@ function tick(now) {
 
   render(now, dt);
   publish(now);
+  sendFrame(now);
   idleStatus(now);
   requestAnimationFrame(tick);
 }
@@ -571,6 +766,8 @@ window.roastmate = { tracker, camera, get snapshot() { return snapshot; }, get p
 
 fitStage();
 connectSocket();
+connectStateSocket();
+setShow({});
 requestAnimationFrame(tick);
 const saved = localStorage.getItem(STORE_KEY);
 await Promise.all([loadDetector(), startCamera(config.serverCamera ? saved || SERVER_CAMERA : saved)]);

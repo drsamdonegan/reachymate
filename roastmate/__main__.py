@@ -30,6 +30,12 @@ def main() -> None:
             "A number: relay that OpenCV camera index. A path: loop a video file."
         ),
     )
+    parser.add_argument(
+        "--brain",
+        default=None,
+        metavar="URL",
+        help="voice app in --demo mode, e.g. http://127.0.0.1:7860 (without it the buttons are a stub)",
+    )
     parser.add_argument("--no-fetch", action="store_true", help="do not download the detector files")
     parser.add_argument("--no-open", action="store_true", help="do not open a browser window")
     args = parser.parse_args()
@@ -48,7 +54,9 @@ def main() -> None:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     print(f"\n  Roastmate is running at {url}\n")
     try:
-        uvicorn.run(create_app(relay), host=args.host, port=args.port, log_level="warning")
+        uvicorn.run(
+            create_app(relay, brain_url=args.brain), host=args.host, port=args.port, log_level="warning"
+        )
     finally:
         if relay is not None:
             relay.stop()

@@ -33,6 +33,19 @@ def parse_args() -> Tuple[argparse.Namespace, list]:  # type: ignore
     parser.add_argument("--gradio", default=False, action="store_true", help="Open gradio interface")
     parser.add_argument("--debug", default=False, action="store_true", help="Enable debug logging")
     parser.add_argument(
+        "--demo",
+        default=False,
+        action="store_true",
+        help="Roast/toast show mode for the Roastmate UI: silent idle, name-gated commands, /demo/* endpoints. "
+        "Implies --browser-camera.",
+    )
+    parser.add_argument(
+        "--idle-interval",
+        type=float,
+        default=None,
+        help="Seconds of inactivity before an idle (movement-only) turn. Default 15, or 45 with --demo.",
+    )
+    parser.add_argument(
         "--wireless-version",
         default=False,
         action="store_true",
@@ -45,6 +58,9 @@ def parse_args() -> Tuple[argparse.Namespace, list]:  # type: ignore
         help="Use when conversation app is running on the same device as Reachy Mini daemon",
     )
     args, unknown = parser.parse_known_args()
+    if args.demo:
+        args.browser_camera = True
+        args.head_tracker = None
     if args.browser_camera:
         args.no_camera = True
     return args, unknown

@@ -2,9 +2,24 @@
 
 A conference demo for Reachy Mini. Two big buttons on the left, Reachy's camera on the right, and corner-bracket tracking on every person in view. One person is the target (green brackets); the lock stays on them until they have really left.
 
-This is v1: the interface and the tracking. The buttons record which person was chosen and where Reachy would need to look; the head movement and the roast / toast conversation come next.
+With the brain attached (v2), Reachy's head follows the locked person, the buttons send a photo of them to GPT realtime, and Reachy speaks the roast or toast out loud while the caption appears under the video. Between acts Reachy glances around the room in silence and only answers voice commands that start with its name ("Reachy, dance").
 
-## Run it
+## Run the full show (robot + voice)
+
+```sh
+scripts/demo.sh            # daemon :8000, brain :7860, Roastmate :8765
+scripts/demo.sh --check    # checks install, robot and emotion names, then exits
+```
+
+The first run creates `.venv-demo` from `requirements-demo.txt`. It needs `OPENAI_API_KEY` in the environment or `.env`. Extra brain flags go after `--`, for example `scripts/demo.sh -- --idle-interval 60`. Logs land in `data/demo-logs/`. Ctrl-C stops everything and sends Reachy to sleep.
+
+How the brain behaves:
+
+- **Idle:** no speech. Every ~45 s Reachy glances at someone in view or at a random spot. Voice is ignored unless the transcript names Reachy (or push-to-talk is on), then it obeys: dance, emotions, look somewhere, stop.
+- **Roast / Toast:** the target's crop goes to the model with a brief (`src/reachy_mini_conversation_app/prompts/*_brief.txt`). Sequence: sizing-up emotion, head locks on, line is spoken with captions, closing emotion, 2 s cooldown. The mic is closed throughout so Reachy does not hear itself.
+- **Safety:** briefs forbid comments on body, age, race, religion, disability and similar; a blocklist logs any slip. A second press while busy says "one at a time".
+
+## Run only the interface
 
 ```sh
 uv run python -m roastmate
@@ -29,6 +44,9 @@ Other flags: `--port 8765`, `--host 127.0.0.1`, `--no-open`, `--no-fetch`.
 | `R` / `T` | Roast me / Toast me |
 | Click a person | Pin the lock on them |
 | `Esc` or click empty space | Back to automatic target selection |
+| `X` | Stop the current performance |
+| `M` | Mic mode: say "Reachy…" / hold Space to talk / off |
+| `Space` (hold) | Push to talk, in that mic mode |
 | `F` | Full screen |
 
 The chip at the top right shows people in view, detection rate, time per detection and whether the detector runs on the GPU or CPU. On an Apple Silicon Mac expect the camera's full frame rate.

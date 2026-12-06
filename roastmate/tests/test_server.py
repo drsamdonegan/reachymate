@@ -67,3 +67,43 @@ def test_make_source_parses_camera_argument():
     assert make_source("2").target == 2
     source = make_source("clips/rehearsal.mp4")
     assert isinstance(source, OpenCvSource) and source.target == "clips/rehearsal.mp4"
+
+
+def test_brain_mode_forwards_action_with_photo_and_maps_errors(monkeypatch):
+    from roastmate import brain as brain_mod
+
+    sent = {}
+
+    async def fake_post(self, path, body, *, timeout=None, quiet=False):
+        sent[path] = body
+        if path == "/demo/perform":
+            return (409, {"error": "busy"}) if body["mode"] == "toast" else (202, {"ok": True, "id": 3})
+        return 200, {"ok": True}
+
+    monkeypatch.setattr(brain_mod.BrainClient, "_post", fake_post)
+    monkeypatch.setattr(brain_mod.BrainClient, "start", lambda self: None)
+    with TestClient(create_app(brain_url="http://127.0.0.1:9")) as client:
+        assert client.get("/api/config").json()["brain"]["url"] == "http://127.0.0.1:9"
+        missing = client.post("/api/action", json={"mode": "roast", "target": TARGET})
+        assert missing.status_code == 422
+        ok = client.post("/api/action", json={"mode": "roast", "target": TARGET, "image": "aGk="}).json()
+        assert ok["ok"] and ok["id"] == 3
+        assert sent["/demo/perform"]["image_b64"] == "aGk="
+        assert sent["/demo/perform"]["look"] == {"x": 0.0, "y": -0.36}
+        busy = client.post("/api/action", json={"mode": "toast", "target": TARGET, "image": "aGk="}).json()
+        assert not busy["ok"] and "busy" in busy["message"]
+        assert client.post("/api/listening", json={"mode": "push", "talking": True}).json()["ok"]
+        assert sent["/demo/listening"] == {"mode": "push", "talking": True}
+        assert client.post("/api/listening", json={"mode": "loud"}).status_code == 422
+
+
+def test_people_for_gaze_skips_lost_tracks():
+    from roastmate.server import people_for_gaze
+
+    people = people_for_gaze(
+        [
+            {"box": {"x": 0.4, "y": 0.2, "w": 0.2, "h": 0.6}, "lost": False},
+            {"box": {"x": 0.0, "y": 0.0, "w": 0.1, "h": 0.1}, "lost": True},
+        ]
+    )
+    assert people == [{"x": 0.0, "y": -0.36, "size": 0.3464}]
