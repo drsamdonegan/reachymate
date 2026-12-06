@@ -58,7 +58,7 @@ if port_open 8000; then
   say "Reachy daemon already running on :8000"
 else
   say "Starting Reachy daemon"
-  "$PY" -m reachy_mini.daemon.app.main >"$LOGS/daemon.log" 2>&1 & PIDS+=($!)
+  "$VENV/bin/reachy-mini-daemon" --headless --fastapi-host 127.0.0.1 ${DAEMON_ARGS:-} >"$LOGS/daemon.log" 2>&1 & PIDS+=($!)
   wait_port 8000 40 || { say "Daemon did not come up. See $LOGS/daemon.log"; exit 1; }
 fi
 curl -s -X POST "http://127.0.0.1:8000/api/daemon/start?wake_up=true" >/dev/null 2>&1 || true
