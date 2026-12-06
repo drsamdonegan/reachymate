@@ -1,0 +1,451 @@
+:root {
+  --bg: #08080c;
+  --panel: #111118;
+  --ink: #f6f4ef;
+  --muted: #8d8c99;
+  --lock: #3dff8f;
+  --roast-a: #ff7a18;
+  --roast-b: #ff2d55;
+  --toast-a: #ffe07a;
+  --toast-b: #ffab1c;
+  --radius: 28px;
+  font-family: ui-rounded, "SF Pro Rounded", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 34fr) 66fr;
+  gap: clamp(12px, 1.6vw, 28px);
+  height: 100%;
+  padding: clamp(12px, 1.6vw, 28px);
+}
+
+/* ── Left: the two buttons ─────────────────────────────────────────────── */
+
+.controls {
+  display: grid;
+  grid-template-rows: auto 1fr 1fr auto auto;
+  gap: clamp(12px, 1.6vw, 24px);
+  min-height: 0;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  font-size: clamp(14px, 1.2vw, 20px);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.brand-dot {
+  width: 0.7em;
+  height: 0.7em;
+  border-radius: 50%;
+  background: var(--lock);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--lock) 60%, transparent);
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  70% {
+    box-shadow: 0 0 0 0.7em transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.big {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 0.05em;
+  min-height: 0;
+  padding: clamp(18px, 2.4vw, 40px);
+  border: 0;
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: clamp(40px, 6.2vw, 120px);
+  font-weight: 900;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    transform 120ms ease,
+    filter 120ms ease,
+    box-shadow 200ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.big::after {
+  /* glossy sweep */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 100% 0%, rgb(255 255 255 / 0.28), transparent 55%);
+  pointer-events: none;
+}
+
+.big:hover {
+  transform: translateY(-3px);
+  filter: brightness(1.06);
+}
+
+.big:active,
+.big.pressed {
+  transform: scale(0.975);
+  filter: brightness(0.95);
+}
+
+.big:focus-visible {
+  outline: 4px solid var(--ink);
+  outline-offset: 4px;
+}
+
+.roast {
+  background: linear-gradient(150deg, var(--roast-a), var(--roast-b));
+  color: #fff;
+  box-shadow: 0 18px 60px -18px var(--roast-b);
+}
+
+.toast {
+  background: linear-gradient(150deg, var(--toast-a), var(--toast-b));
+  color: #2a1700;
+  box-shadow: 0 18px 60px -18px var(--toast-b);
+}
+
+.big-emoji {
+  font-size: 0.9em;
+  line-height: 1;
+  margin-bottom: auto;
+  filter: drop-shadow(0 6px 10px rgb(0 0 0 / 0.25));
+}
+
+.big kbd {
+  position: absolute;
+  top: clamp(14px, 1.8vw, 28px);
+  right: clamp(14px, 1.8vw, 28px);
+  padding: 0.25em 0.6em;
+  border-radius: 0.6em;
+  background: rgb(0 0 0 / 0.18);
+  font: 700 clamp(12px, 1vw, 16px) ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.05em;
+}
+
+.big.fired {
+  animation: fired 700ms ease;
+}
+
+@keyframes fired {
+  20% {
+    transform: scale(1.03);
+    filter: brightness(1.25);
+  }
+}
+
+.status {
+  margin: 0;
+  min-height: 2.6em;
+  padding: 0.8em 1em;
+  border-radius: 18px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: clamp(15px, 1.35vw, 22px);
+  font-weight: 600;
+}
+
+.status.ready {
+  color: var(--ink);
+}
+
+.status.roast {
+  color: #fff;
+  background: linear-gradient(150deg, var(--roast-a), var(--roast-b));
+}
+
+.status.toast {
+  color: #2a1700;
+  background: linear-gradient(150deg, var(--toast-a), var(--toast-b));
+}
+
+.status.nudge {
+  animation: nudge 400ms ease;
+}
+
+@keyframes nudge {
+  25% {
+    transform: translateX(-8px);
+  }
+  75% {
+    transform: translateX(8px);
+  }
+}
+
+/* ── Right: Reachy's view ──────────────────────────────────────────────── */
+
+.view {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--radius);
+  background:
+    radial-gradient(80% 60% at 50% 40%, #1a1a26, transparent),
+    var(--panel);
+  overflow: hidden;
+}
+
+.stage {
+  /* app.js sizes this to the camera's aspect ratio so nothing is cropped */
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+}
+
+.stage video,
+.stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#overlay {
+  cursor: crosshair;
+}
+
+.hud {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: clamp(10px, 1.2vw, 20px);
+  pointer-events: none;
+}
+
+.hud-top {
+  top: 0;
+}
+
+.hud-bottom {
+  bottom: 0;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0.5em 0.9em;
+  border-radius: 999px;
+  background: rgb(8 8 12 / 0.62);
+  backdrop-filter: blur(10px);
+  font-size: clamp(12px, 0.95vw, 15px);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chip.live i {
+  width: 0.6em;
+  height: 0.6em;
+  border-radius: 50%;
+  background: #ff3b30;
+  animation: blink 1.4s steps(2) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.chip.hint {
+  color: #c9c8d3;
+  font-weight: 600;
+}
+
+.picker {
+  pointer-events: auto;
+  padding: 0;
+}
+
+.picker select {
+  appearance: none;
+  max-width: 26ch;
+  padding: 0.5em 0.9em;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.notice {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 0.6em;
+  padding: 8%;
+  background: rgb(8 8 12 / 0.86);
+  text-align: center;
+  font-size: clamp(16px, 1.5vw, 24px);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.notice[hidden] {
+  display: none;
+}
+
+.notice small {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+@media (max-aspect-ratio: 1 / 1) {
+  .layout {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .controls {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto minmax(120px, 22vh) auto;
+  }
+
+  .brand,
+  .status {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ── Show mode (linked to Reachy's voice app) ──────────────────────────── */
+
+.big:disabled {
+  cursor: not-allowed;
+  filter: saturate(0.35) brightness(0.65);
+  transform: none;
+}
+
+.big.live:disabled {
+  filter: none;
+  animation: live 1.1s ease-in-out infinite;
+}
+
+@keyframes live {
+  50% {
+    transform: scale(1.015);
+    box-shadow: 0 0 0 6px rgb(255 255 255 / 0.5), 0 18px 60px -18px currentColor;
+  }
+}
+
+.privacy {
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(11px, 0.85vw, 14px);
+  line-height: 1.35;
+}
+
+.chip-group {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.state-chip[data-state="idle"] {
+  color: var(--lock);
+}
+
+.state-chip[data-state="offline"] {
+  color: #ff6b6b;
+}
+
+.state-chip[data-state="locking"],
+.state-chip[data-state="performing"],
+.state-chip[data-state="cooldown"] {
+  background: rgb(255 255 255 / 0.92);
+  color: #08080c;
+}
+
+.mic-chip[data-mode="off"] {
+  color: #ff6b6b;
+}
+
+.caption {
+  position: absolute;
+  left: 50%;
+  bottom: clamp(56px, 7vh, 96px);
+  transform: translateX(-50%);
+  width: min(92%, 1100px);
+  margin: 0;
+  padding: 0.55em 0.9em;
+  border-radius: 18px;
+  background: rgb(8 8 12 / 0.78);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  font-size: clamp(20px, 2.3vw, 40px);
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+}
+
+.caption[hidden] {
+  display: none;
+}
+
+body[data-mode="roast"] .caption {
+  box-shadow: inset 0 0 0 3px var(--roast-b);
+}
+
+body[data-mode="toast"] .caption {
+  box-shadow: inset 0 0 0 3px var(--toast-b);
+}
