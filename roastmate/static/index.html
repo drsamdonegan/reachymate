@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Roast me / Toast me · Reachy</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <main class="layout">
+      <section class="controls" aria-label="Choose your fate">
+        <header class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <span>Reachy is watching</span>
+        </header>
+
+        <button class="big roast" id="roast" type="button" data-mode="roast">
+          <span class="big-emoji" aria-hidden="true">🔥</span>
+          <span class="big-label">Roast me</span>
+          <kbd>R</kbd>
+        </button>
+        <button class="big toast" id="toast" type="button" data-mode="toast">
+          <span class="big-emoji" aria-hidden="true">🥂</span>
+          <span class="big-label">Toast me</span>
+          <kbd>T</kbd>
+        </button>
+
+        <p class="status" id="status" role="status" aria-live="polite">Step in front of Reachy</p>
+      </section>
+
+      <section class="view" aria-label="What Reachy sees">
+        <div class="stage" id="stage">
+          <video id="video" autoplay playsinline muted></video>
+          <canvas id="frame" hidden></canvas>
+          <canvas id="overlay"></canvas>
+
+          <div class="hud hud-top">
+            <span class="chip live"><i aria-hidden="true"></i><span id="source-label">Starting camera</span></span>
+            <span class="chip" id="stats">–</span>
+          </div>
+          <div class="hud hud-bottom">
+            <span class="chip hint">Click a person to lock on · Esc for auto</span>
+            <label class="chip picker">
+              <span class="sr-only">Camera</span>
+              <select id="source"></select>
+            </label>
+          </div>
+
+          <div class="notice" id="notice" hidden></div>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>

@@ -32,6 +32,14 @@ Admin routes are disabled unless `ALLOW_DEV_ENDPOINTS=true` and are never regist
 
 The demo profile uses loopback front-desk/bookings mocks and forces shadow mode. It does not grant consent or approve any hardware deployment. Camera calibration and direction surveys must be completed before live conversation acceptance.
 
+## Roast me / Toast me demo
+
+A separate, standalone conference demo lives in `roastmate/`: two big buttons and Reachy's camera with live person-tracking brackets and a sticky target. It does not touch the concierge runtime. See [roastmate/README.md](roastmate/README.md).
+
+```sh
+uv run python -m roastmate
+```
+
 ## Verification
 
 ```sh
